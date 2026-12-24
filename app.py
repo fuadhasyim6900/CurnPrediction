@@ -1,150 +1,89 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
+from pathlib import Path
+
 import joblib
+import pandas as pd
+import streamlit as st
 
-# ======================
-# PAGE CONFIG
-# ======================
-st.set_page_config(
-    page_title="Customer Churn Prediction",
-    page_icon="📉",
-    layout="wide"
-)
+import theme as ui
 
-# ======================
-# HEADER
-# ======================
-st.markdown(
-    """
-    <h1 style="text-align:center;">📉 Customer Churn Prediction</h1>
-    <p style="text-align:center; color:gray;">
-    Predict whether a customer will churn using Machine Learning (SVM)
-    </p>
-    """,
-    unsafe_allow_html=True
-)
+BASE = Path(__file__).parent / "model"
+CODE_URL = "https://github.com/fuadhasyim6900/CurnPrediction"
 
-st.divider()
+ui.setup("Customer Churn Prediction", "📉")
 
-# ======================
-# LOAD MODEL & ARTIFACTS
-# ======================
-@st.cache_resource
+
+@st.cache_resource(show_spinner="Loading model...")
 def load_artifacts():
-    model = joblib.load("model/svm_churn_model.pkl")
-    scaler = joblib.load("model/scaler.pkl")
-    ohe = joblib.load("model/ohe.pkl")
-    le = joblib.load("model/label_encoder.pkl")
-    feature_columns = joblib.load("model/feature_columns.pkl")
-    return model, scaler, ohe, le, feature_columns
+    names = ["svm_churn_model", "scaler", "feature_columns"]
+    return [joblib.load(BASE / f"{name}.pkl") for name in names]
 
-model, scaler, ohe, le, feature_columns = load_artifacts()
 
-# ======================
-# SIDEBAR INPUT
-# ======================
-st.sidebar.header("🧾 Customer Profile")
+model, scaler, feature_columns = load_artifacts()
 
-age = st.sidebar.slider("Age", 18, 100, 30)
-tenure = st.sidebar.slider("Tenure (months)", 0, 120, 12)
-usage_frequency = st.sidebar.slider("Usage Frequency", 0, 100, 10)
-support_calls = st.sidebar.slider("Support Calls", 0, 50, 1)
-payment_delay = st.sidebar.slider("Payment Delay (days)", 0, 60, 0)
-total_spend = st.sidebar.number_input(
-    "Total Spend ($)", 0.0, 100000.0, 1000.0, step=100.0
-)
-last_interaction = st.sidebar.slider("Last Interaction (days)", 0, 365, 30)
-
-gender = st.sidebar.selectbox("Gender", ["Female", "Male"])
-subscription = st.sidebar.selectbox(
-    "Subscription Type", ohe.categories_[0]
-)
-contract = st.sidebar.selectbox(
-    "Contract Length", ohe.categories_[1]
+ui.hero(
+    "Customer Churn Prediction",
+    "Describe a subscriber to see whether the model expects them to stay or cancel.",
+    [("64,374", "customers in the dataset"), ("0.96", "recall for churners on test data"), ("SVM", "RBF kernel classifier")],
 )
 
-# ======================
-# BUILD INPUT DATA
-# ======================
-input_data = {
-    "age": age,
-    "tenure": tenure,
-    "usage_frequency": usage_frequency,
-    "support_calls": support_calls,
-    "payment_delay": payment_delay,
-    "total_spend": total_spend,
-    "last_interaction": last_interaction,
-    "gender": 1 if gender == "Male" else 0
+left, right = st.columns([1.75, 1], gap="medium")
+
+with left:
+    with ui.card("customer"):
+        ui.section("Customer and plan")
+        a, b = st.columns(2, gap="medium")
+        gender = a.radio("Gender", ["Female", "Male"], horizontal=True)
+        age = b.slider("Age", 18, 65, 42)
+        plan = a.selectbox("Subscription", ["Basic", "Standard", "Premium"])
+        contract = b.selectbox("Contract", ["Monthly", "Quarterly", "Annual"])
+        tenure = a.slider("Months subscribed", 1, 60, 33)
+        spend = b.number_input("Total spend ($)", 100, 1_000, 534, step=50)
+
+    with ui.card("behaviour"):
+        ui.section("Recent behavior")
+        a, b = st.columns(2, gap="medium")
+        usage = a.slider("Usage frequency", 1, 30, 15)
+        calls = b.slider("Support calls", 0, 10, 4)
+        delay = a.slider("Payment delay (days)", 0, 30, 12)
+        last = b.slider("Days since last interaction", 1, 30, 15)
+        ui.note("Every slider covers the range found in the training data.")
+
+customer = {
+    "age": age, "gender": int(gender == "Male"), "tenure": tenure, "usage_frequency": usage,
+    "support_calls": calls, "payment_delay": delay, "total_spend": spend, "last_interaction": last,
+    f"subscription_type_{plan}": 1, f"contract_length_{contract}": 1,
 }
 
-# default OHE = 0
-for col in feature_columns:
-    if col not in input_data:
-        input_data[col] = 0
+with right, ui.card("result"):
+    ui.section("Result")
+    if st.button("Check churn risk", type="primary", use_container_width=True):
+        row = pd.DataFrame([customer]).reindex(columns=feature_columns, fill_value=0)
+        scaled = pd.DataFrame(scaler.transform(row), columns=feature_columns)
+        if not hasattr(model, "feature_names_in_"):
+            scaled = scaled.to_numpy()
+        st.session_state.result = (
+            customer, int(model.predict(scaled)[0]), float(model.predict_proba(scaled)[0, 1]),
+        )
 
-# activate selected category
-input_data[f"subscription_type_{subscription}"] = 1
-input_data[f"contract_length_{contract}"] = 1
-
-input_df = pd.DataFrame([input_data])
-
-# 🔥 FIX UTAMA: SAMAKAN URUTAN FITUR
-input_df = input_df.reindex(columns=feature_columns, fill_value=0)
-
-# scaling
-input_scaled = scaler.transform(input_df)
-
-# ======================
-# PREDICTION
-# ======================
-st.divider()
-
-col1, col2 = st.columns([1, 1])
-
-with col1:
-    st.subheader("🔮 Prediction Result")
-
-    if st.button("🚀 Predict Churn"):
-        pred = model.predict(input_scaled)[0]
-        prob = model.predict_proba(input_scaled)[0][1]
-        confidence = max(prob, 1 - prob)
-
-        if pred == 1:
-            st.error("⚠️ **Customer is likely to CHURN**")
-            st.progress(prob)
+    saved = st.session_state.get("result")
+    if saved and saved[0] == customer:
+        _, label, risk = saved
+        if label != int(risk >= 0.5):
+            kind, title, text = "mid", "Too close to call", "This customer sits right on the model's decision line."
+            steps = ["Review this customer manually", "Watch payment delays and support calls"]
+        elif label == 1:
+            kind, title, text = "no", "Likely to cancel", "The model expects this customer to churn."
+            steps = ["Offer a retention incentive", "Follow up on recent support calls", "Review the plan and its price"]
         else:
-            st.success("✅ **Customer is likely to STAY**")
-            st.progress(1 - prob)
+            kind, title, text = "ok", "Likely to stay", "The model expects this customer to remain."
+            steps = ["Keep the current service level", "Consider offering a longer contract"]
+        ui.result(kind, title, text)
+        ui.score("Churn probability", risk, kind)
+        ui.actions(steps)
+    elif saved:
+        ui.idle("Profile changed", "Select Check churn risk again to update the result.")
+    else:
+        ui.idle("No result yet", "Complete the profile, then select Check churn risk.")
+    ui.note("Portfolio demo. Not a real customer assessment.")
 
-        st.metric("Churn Probability", f"{prob*100:.2f}%")
-        st.metric("Prediction Confidence", f"{confidence*100:.2f}%")
-
-with col2:
-    st.subheader("📊 Business Interpretation")
-
-    if "pred" in locals():
-        if pred == 1:
-            st.markdown(
-                """
-                **Recommended Actions**
-                - Offer retention incentives
-                - Improve customer support quality
-                - Review pricing or subscription plan
-                """
-            )
-        else:
-            st.markdown(
-                """
-                **Insights**
-                - Customer shows strong engagement
-                - Low churn risk
-                - Maintain service quality
-                """
-            )
-
-st.divider()
-
-st.caption(
-    "Built with ❤️ using Streamlit & Support Vector Machine (SVM) | Data Analyst Portfolio Project"
-)
+ui.footer(CODE_URL)
