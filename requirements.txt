@@ -1,6 +1,8 @@
-streamlit
-pandas
-numpy
-scikit-learn
-matplotlib
-seaborn
+streamlit==1.40.2
+numpy==2.2.6
+pandas==2.2.3
+pyarrow==18.1.0
+pillow==11.0.0
+scipy==1.15.3
+scikit-learn==1.6.1
+joblib==1.4.2
